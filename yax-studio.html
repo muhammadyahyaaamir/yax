@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YAX Studio</title>
+<style>
+:root{--bg:#eef0fb;--card:#fff;--ink:#171a3a;--dim:#666a8c;--hot:#4b3df5;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#12132a;--card:#1d1f40;--ink:#eef0fb;--dim:#9a9ec4;--hot:#9d94ff;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+header{grid-column:1/-1}h1{font-size:2.4rem;margin:0}
+section{background:var(--card);padding:20px;border-radius:14px}
+label{display:block;margin-bottom:12px;color:var(--dim)}
+input,textarea{display:block;width:100%;margin-top:4px;padding:8px;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--dim);border-radius:8px}
+button{font:inherit;padding:9px 14px;margin:0 6px 8px 0;border:0;border-radius:8px;background:var(--hot);color:var(--bg);cursor:pointer}
+#art{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:var(--bg)}
+audio{width:100%}
+#lines{height:220px;overflow:auto;position:relative;text-align:center}
+#lines p{color:var(--dim);margin:8px 0}
+#lines p.on{color:var(--hot);font-size:1.3rem;font-weight:700}
+#msg{color:var(--hot)}
+</style>
+</head>
+<body>
+<main>
+<header><h1>YAX Studio</h1><p>One file for a song, its art and its words.</p>
+<label>Open a .yax file<input type="file" id="open" accept=".yax"></label><p id="msg" role="status"></p></header>
+<section>
+<label>Song<input type="file" id="fa" accept="audio/*"></label>
+<label>Cover<input type="file" id="fc" accept="image/png,image/jpeg,image/webp"></label>
+<label>Title<input id="title"></label>
+<label>Artist<input id="artist"></label>
+<label>About the artist<textarea id="bio" rows="2"></textarea></label>
+<label>License / owner<input id="license"></label>
+<label>Lyrics, one line each<textarea id="lrc" rows="8"></textarea></label>
+<button id="stamp">Time next line</button><button id="clear">Clear timings</button><br>
+<button id="save">Save .yax</button><button id="out">Export audio</button>
+</section>
+<section>
+<img id="art" alt="Cover art">
+<h2 id="t">Untitled</h2><p id="a"></p><p id="b"></p>
+<audio id="player" controls></audio>
+<div id="lines"></div>
+</section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const TIME=/^\[(\d+):(\d+(?:\.\d+)?)\]\s*/;
+const TYPES={mp3:'audio/mpeg',m4a:'audio/mp4',ogg:'audio/ogg',opus:'audio/ogg',flac:'audio/flac',wav:'audio/wav',jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
+let audio=null,cover=null,lines=[],active=-1;
+const ext=n=>n.split('.').pop().toLowerCase();
+const say=s=>$('msg').textContent=s;
+function setSrc(el,blob){
+  if(el.src)URL.revokeObjectURL(el.src);
+  if(blob)el.src=URL.createObjectURL(blob);else el.removeAttribute('src');
+}
+function render(){
+  $('t').textContent=$('title').value||'Untitled';
+  $('a').textContent=$('artist').value;
+  $('b').textContent=$('bio').value;
+  lines=$('lrc').value.split('\n').filter(l=>l.trim()).map(l=>{
+    const m=l.match(TIME);
+    return {t:m?+m[1]*60+ +m[2]:null,text:l.replace(TIME,'')};
+  });
+  active=-1;
+  $('lines').replaceChildren(...lines.map(l=>{const p=document.createElement('p');p.textContent=l.text;p.dir='auto';return p}));
+}
+['title','artist','bio','lrc'].forEach(id=>$(id).oninput=render);
+function useAudio(f){audio=f;setSrc($('player'),f)}
+function useCover(f){cover=f;setSrc($('art'),f)}
+$('fa').onchange=e=>{const f=e.target.files[0];if(!f)return;useAudio(f);if(!$('title').value){$('title').value=f.name.replace(/\.[^.]+$/,'');render()}};
+$('fc').onchange=e=>{const f=e.target.files[0];if(f)useCover(f)};
+$('player').ontimeupdate=()=>{
+  const now=$('player').currentTime;let i=-1,best=-1;
+  lines.forEach((l,n)=>{if(l.t!==null&&l.t<=now&&l.t>=best){best=l.t;i=n}});
+  if(i===active)return;active=i;
+  [...$('lines').children].forEach((p,n)=>p.className=n===i?'on':'');
+  const p=$('lines').children[i];
+  if(p)$('lines').scrollTop=p.offsetTop-90;
+};
+$('stamp').onclick=()=>{
+  if(!audio)return say('Add a song first.');
+  const all=$('lrc').value.split('\n');
+  const i=all.findIndex(l=>l.trim()&&!TIME.test(l));
+  if(i<0)return say('Every line is timed.');
+  const s=Math.round($('player').currentTime*100)/100;
+  const mm=String(Math.floor(s/60)).padStart(2,'0');
+  const ss=(s%60).toFixed(2).padStart(5,'0');
+  all[i]=`[${mm}:${ss}] ${all[i]}`;
+  $('lrc').value=all.join('\n');render();
+};
+$('clear').onclick=()=>{$('lrc').value=$('lrc').value.split('\n').map(l=>l.replace(TIME,'')).join('\n');render()};
+function download(blob,name){
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+}
+const fileName=()=>($('title').value||'song').replace(/[\\/:*?"<>|]/g,'_');
+$('save').onclick=async()=>{
+  if(!audio)return say('Add a song first.');
+  const zip=new JSZip();
+  const m={format:'yax',version:'0.1',title:$('title').value||'Untitled',artist:{name:$('artist').value,bio:$('bio').value},license:$('license').value,audio:'audio.'+ext(audio.name)};
+  zip.file(m.audio,audio);
+  if(cover){m.cover='cover.'+ext(cover.name);zip.file(m.cover,cover)}
+  if($('lrc').value.trim()){m.lyrics='lyrics.lrc';zip.file(m.lyrics,$('lrc').value)}
+  zip.file('manifest.json',JSON.stringify(m,null,2));
+  download(await zip.generateAsync({type:'blob'}),fileName()+'.yax');
+  say('Saved .yax');
+};
+$('out').onclick=()=>audio?download(audio,fileName()+'.'+ext(audio.name)):say('Add a song first.');
+$('open').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const zip=await JSZip.loadAsync(f);
+    const m=JSON.parse(await zip.file('manifest.json').async('string'));
+    if(m.format!=='yax')throw new Error();
+    const get=async p=>{const x=new Blob([await zip.file(p).async('arraybuffer')],{type:TYPES[ext(p)]||''});x.name=p;return x};
+    const song=await get(m.audio);
+    const art=m.cover?await get(m.cover):null;
+    const text=m.lyrics?await zip.file(m.lyrics).async('string'):'';
+    $('title').value=m.title||'';$('artist').value=m.artist?.name||'';$('bio').value=m.artist?.bio||'';$('license').value=m.license||'';
+    $('lrc').value=text.replace(/\r/g,'');
+    useAudio(song);useCover(art);
+    $('fa').value=$('fc').value='';
+    render();say('Opened '+f.name);
+  }catch{say('This is not a valid .yax file.')}
+  e.target.value='';
+};
+</script>
+</body>
+</html>
